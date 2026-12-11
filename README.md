@@ -20,6 +20,12 @@ Butuh Python 3.12.
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
+copy .streamlit\secrets.toml.example .streamlit\secrets.toml
+```
+
+Isi `admin_password` di `.streamlit/secrets.toml` dengan kata sandi yang kuat, lalu jalankan:
+
+```powershell
 streamlit run app.py
 ```
 
@@ -32,7 +38,14 @@ Jika `pip` gagal memasang `paddlepaddle`, ikuti petunjuk instalasi resmi PaddleP
 - Ukuran file maksimal 10 MB (`server.maxUploadSize` di `.streamlit/config.toml`).
 - Maksimal 20 halaman per PDF (`MAX_PDF_PAGES` di `app.py`).
 
-## Keterbatasan
+## Keamanan dan data
+
+- Aplikasi hanya bisa dibuka dari komputer yang menjalankannya (`server.address = "localhost"`). Untuk demo dari perangkat lain di jaringan kantor, ubah nilai itu dengan sadar.
+- Halaman Admin dilindungi kata sandi dari `.streamlit/secrets.toml`. File ini tidak ikut ke git.
+- Semua OCR dan validasi berjalan di komputer lokal. Dokumen tidak dikirim ke layanan luar, dan statistik penggunaan Streamlit dimatikan.
+- Jangan menyimpan dokumen kepegawaian asli di dalam repo.
+
+## Keterbatasan (POC)
 
 - Data pengajuan hanya tersimpan di sesi browser (`st.session_state`). Data hilang saat halaman di-refresh, dan Admin hanya melihat pengajuan dari sesi yang sama.
-- Peran Admin dipilih dari sidebar tanpa login.
+- Login Admin memakai satu kata sandi bersama, tanpa akun per petugas.

@@ -11,5 +11,12 @@ font = "sans serif"
 toolbarMode = "minimal"
 
 [server]
+# Hanya bisa dibuka dari komputer ini. Untuk demo dari perangkat lain
+# di jaringan kantor, ganti dengan "0.0.0.0" secara sadar.
+address = "localhost"
 # Ukuran maksimal file upload (MB)
 maxUploadSize = 10
+
+[browser]
+# Jangan kirim statistik penggunaan ke Streamlit
+gatherUsageStats = false

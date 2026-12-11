@@ -1,6 +1,9 @@
+import hmac
 import html
 import logging
+import re
 import uuid
+from datetime import datetime
 import streamlit as st
 
 from ocr import (
@@ -29,6 +32,28 @@ MAX_PDF_PAGES = 20
 
 class DokumenTidakValid(Exception):
     """Kesalahan dokumen yang pesannya aman ditampilkan ke pegawai."""
+
+
+def normalize_nip(nip):
+    """NIP boleh diketik dengan spasi; disimpan sebagai 18 digit saja."""
+    return re.sub(r"\s+", "", str(nip or ""))
+
+
+def validate_identitas(nama, nip):
+
+    errors = []
+
+    if not str(nama or "").strip():
+        errors.append("Nama Pegawai wajib diisi.")
+
+    nip = normalize_nip(nip)
+
+    if not nip:
+        errors.append("NIP wajib diisi.")
+    elif not re.fullmatch(r"\d{18}", nip):
+        errors.append("NIP harus terdiri dari 18 digit angka.")
+
+    return errors
 
 
 def validate_detail_input(kategori, detail):
@@ -451,6 +476,77 @@ st.markdown(
 )
 
 
+def get_admin_password():
+    """
+    Kata sandi Admin diambil dari .streamlit/secrets.toml
+    (kunci: admin_password). File itu tidak ikut ke git.
+    """
+    try:
+        value = st.secrets.get("admin_password")
+    except Exception:
+        return None
+    return str(value) if value else None
+
+
+def admin_login_gate():
+    """
+    Mengembalikan True jika Admin sudah masuk. Jika belum, menampilkan
+    form kata sandi dan mengembalikan False.
+    """
+
+    if st.session_state.get("admin_masuk"):
+        if st.sidebar.button("Keluar dari Admin"):
+            st.session_state.admin_masuk = False
+            st.rerun()
+        return True
+
+    render_page_header(
+        "Ruang Verifikasi",
+        "Khusus admin"
+    )
+
+    render_intro(
+        "DASHBOARD ADMIN",
+        "Masuk sebagai admin",
+        "Halaman verifikasi hanya untuk petugas yang berwenang."
+    )
+
+    password = get_admin_password()
+
+    if not password:
+        st.error(
+            "Kata sandi admin belum diatur. Buat file "
+            "`.streamlit/secrets.toml` berisi "
+            "`admin_password = \"...\"`, lalu jalankan ulang aplikasi."
+        )
+        return False
+
+    _, form_col, _ = st.columns([1, 1.2, 1])
+
+    with form_col.form("form_masuk_admin"):
+        masukan = st.text_input(
+            "Kata sandi admin",
+            type="password"
+        )
+        masuk = st.form_submit_button(
+            "Masuk",
+            type="primary",
+            use_container_width=True
+        )
+
+    if masuk:
+        if hmac.compare_digest(
+            masukan.encode("utf-8"),
+            password.encode("utf-8")
+        ):
+            st.session_state.admin_masuk = True
+            st.rerun()
+        else:
+            form_col.error("Kata sandi salah.")
+
+    return False
+
+
 def render_page_header(title, meta):
     st.markdown(
         f'<div class="app-header-spacer" aria-hidden="true"></div><div class="app-header"><strong>{title}</strong><span>{meta}</span></div>',
@@ -557,6 +653,26 @@ if role == "Pegawai":
         '<div class="section-copy">Isi data sesuai dengan dokumen '
         'yang akan diunggah.</div>',
         unsafe_allow_html=True
+    )
+
+
+    # ========================================================
+    # IDENTITAS PEGAWAI
+    # ========================================================
+
+    nama_col, nip_col = detail_panel.columns(
+        [1.4, 1]
+    )
+
+    nama_pegawai = nama_col.text_input(
+        "Nama Pegawai",
+        placeholder="Nama lengkap sesuai SK"
+    )
+
+    nip_pegawai = nip_col.text_input(
+        "NIP",
+        placeholder="18 digit",
+        max_chars=24
     )
 
 
@@ -800,7 +916,8 @@ if role == "Pegawai":
         st.success(pesan_sukses)
 
     input_errors = (
-        validate_detail_input(kategori, detail)
+        validate_identitas(nama_pegawai, nip_pegawai)
+        + validate_detail_input(kategori, detail)
         if submit_clicked
         else []
     )
@@ -1085,6 +1202,15 @@ if role == "Pegawai":
 
                         "id": pengajuan_id,
 
+                        "nama_pegawai":
+                            nama_pegawai.strip(),
+
+                        "nip":
+                            normalize_nip(nip_pegawai),
+
+                        "waktu_pengajuan":
+                            datetime.now(),
+
                         "nama_file":
                             uploaded_file["name"],
 
@@ -1221,6 +1347,9 @@ if role == "Pegawai":
 # ============================================================
 
 elif role == "Admin":
+
+    if not admin_login_gate():
+        st.stop()
 
 
     # ========================================================
@@ -1431,8 +1560,9 @@ elif role == "Admin":
 
             title = (
                 f"{status_badge(item['status'])}  "
-                f"**{escape_markdown(item['nama_file'])}**  ·  "
-                f"{item['kategori']}"
+                f"**{escape_markdown(item.get('nama_pegawai') or '-')}**  ·  "
+                f"{item['kategori']}  ·  "
+                f"{escape_markdown(item['nama_file'])}"
             )
 
 
@@ -1459,16 +1589,22 @@ elif role == "Admin":
                 )
 
 
+                waktu = item.get("waktu_pengajuan")
+
                 with info_col1:
 
-                    st.write(
-                        "**Kategori:**",
-                        item["kategori"]
+                    st.markdown(
+                        f"**Nama Pegawai:** "
+                        f"{escape_markdown(item.get('nama_pegawai') or '-')}"
                     )
 
-                    st.write(
-                        "**Nama File:**",
-                        item["nama_file"]
+                    st.markdown(
+                        f"**NIP:** {item.get('nip') or '-'}"
+                    )
+
+                    st.markdown(
+                        f"**Waktu Pengajuan:** "
+                        f"{waktu.strftime('%d-%m-%Y %H:%M') if waktu else '-'}"
                     )
 
 
@@ -1477,6 +1613,16 @@ elif role == "Admin":
                     st.markdown(
                         f"**Status:** "
                         f"{status_badge(item['status'])}"
+                    )
+
+                    st.write(
+                        "**Kategori:**",
+                        item["kategori"]
+                    )
+
+                    st.markdown(
+                        f"**Nama File:** "
+                        f"{escape_markdown(item['nama_file'])}"
                     )
 
 
