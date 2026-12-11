@@ -1,9 +1,85 @@
-import os
+import html
+import logging
 import uuid
 import streamlit as st
 
-from ocr import extract_text_from_pdf
+from ocr import (
+    TeksTidakTerbaca,
+    count_pdf_pages,
+    extract_text_from_pdf
+)
 from pipeline import run_pipeline
+from rules import extract_year_from_date
+
+
+logger = logging.getLogger(__name__)
+
+
+# ============================================================
+# BATAS DOKUMEN
+# ============================================================
+#
+# Batas ukuran file diatur di .streamlit/config.toml
+# (server.maxUploadSize). Batas halaman dicek sebelum OCR
+# supaya dokumen scan yang sangat tebal tidak membuat proses
+# berjalan terlalu lama.
+
+MAX_PDF_PAGES = 20
+
+
+class DokumenTidakValid(Exception):
+    """Kesalahan dokumen yang pesannya aman ditampilkan ke pegawai."""
+
+
+def validate_detail_input(kategori, detail):
+    """
+    Mengecek isian pegawai sebelum OCR dijalankan.
+    Mengembalikan daftar pesan kesalahan (kosong jika valid).
+    """
+
+    errors = []
+
+    def wajib(field, label):
+        if not str(detail.get(field) or "").strip():
+            errors.append(f"{label} wajib diisi.")
+
+    def tanggal_valid(field, label):
+        value = str(detail.get(field) or "").strip()
+        if value and not extract_year_from_date(value):
+            errors.append(
+                f"{label} harus memuat tahun, "
+                f"contoh: 13-04-2015."
+            )
+
+    if kategori == "Kursus":
+        if not (
+            str(detail.get("tanggal_kursus") or "").strip()
+            or str(detail.get("tanggal_selesai_kursus") or "").strip()
+        ):
+            errors.append(
+                "Isi minimal salah satu tanggal kursus."
+            )
+        tanggal_valid("tanggal_kursus", "Tanggal Kursus")
+        tanggal_valid(
+            "tanggal_selesai_kursus",
+            "Tanggal Selesai Kursus"
+        )
+
+    elif kategori == "Diklat":
+        wajib("tanggal", "Tanggal Diklat")
+        tanggal_valid("tanggal", "Tanggal Diklat")
+
+    elif kategori == "Jabatan":
+        wajib(
+            "jabatan_fungsional_umum",
+            "Jabatan Fungsional Umum"
+        )
+        wajib("nomor_sk", "Nomor SK")
+
+    elif kategori == "Golongan":
+        wajib("golongan", "Golongan")
+
+    return errors
 
 
 # ============================================================
@@ -20,84 +96,6 @@ st.set_page_config(
 # ============================================================
 # THEME
 # ============================================================
-
-st.markdown(
-    """
-    <style>
-
-    .stApp {
-        background-color: #FFFFFF;
-    }
-
-    [data-testid="stSidebar"] {
-        background-color: #F0F9FF;
-        border-right: 1px solid #BAE6FD;
-    }
-
-    h1, h2, h3 {
-        color: #0369A1;
-    }
-
-    div.stButton > button[kind="primary"] {
-        background-color: #38BDF8;
-        border-color: #38BDF8;
-        color: white;
-        font-weight: 600;
-        border-radius: 8px;
-    }
-
-    div.stButton > button[kind="primary"]:hover {
-        background-color: #0EA5E9;
-        border-color: #0EA5E9;
-        color: white;
-    }
-
-    div.stButton > button:disabled {
-        opacity: 0.55;
-        cursor: not-allowed;
-    }
-
-    [data-testid="stFileUploader"] {
-        background-color: #F8FCFF;
-        border: 1px solid #BAE6FD;
-        border-radius: 10px;
-        padding: 8px;
-    }
-
-    /* Hilangkan ikon + / upload bawaan */
-    [data-testid="stFileUploaderDropzone"] svg {
-        display: none;
-    }
-
-    [data-testid="stProgress"] > div > div {
-        background-color: #38BDF8;
-    }
-
-    [data-testid="stExpander"] {
-        border-color: #BAE6FD;
-        border-radius: 10px;
-    }
-
-    [data-testid="stMetric"] {
-        background-color: #F8FCFF;
-        border: 1px solid #E0F2FE;
-        border-radius: 10px;
-        padding: 12px;
-    }
-
-    .uploaded-file-card {
-        background-color: #F0F9FF;
-        border: 1px solid #BAE6FD;
-        border-radius: 10px;
-        padding: 12px 14px;
-        margin-top: 8px;
-        margin-bottom: 8px;
-    }
-
-    </style>
-    """,
-    unsafe_allow_html=True
-)
 
 st.markdown(
     """
@@ -262,19 +260,10 @@ st.markdown(
     hr { border-color: var(--border) !important; }
     [data-testid="stSidebarCollapseButton"] {
         position: absolute !important; top: .65rem; right: .7rem; z-index: 30;
+        display: none !important;
     }
-    [data-testid="stSidebarCollapseButton"] button,
-    [data-testid="stSidebarCollapsedControl"] button {
-        width: 2rem !important; min-width: 2rem !important;
-        height: 2rem !important; min-height: 2rem !important;
-        padding: 0 !important; border: 1px solid var(--border) !important;
-        border-radius: 8px !important; background: var(--surface) !important;
-        color: var(--muted) !important; box-shadow: 0 3px 10px rgba(31, 71, 103, .08) !important;
-    }
-    [data-testid="stSidebarCollapseButton"] button:hover,
-    [data-testid="stSidebarCollapsedControl"] button:hover {
-        border-color: var(--brand) !important; color: var(--brand-hover) !important;
-        background: var(--brand-soft) !important;
+    [data-testid="stSidebar"] [data-testid="stSidebarCollapseButton"] {
+        display: flex !important;
     }
     [data-testid="stSidebarCollapsedControl"] {
         position: fixed !important; top: .75rem !important; left: .75rem !important;
@@ -282,28 +271,20 @@ st.markdown(
     }
     [data-testid="stSidebarCollapseButton"] button,
     [data-testid="stSidebarCollapsedControl"] button {
-        width: auto !important; min-width: 4.35rem !important;
-        padding: 0 .55rem !important; gap: .3rem !important;
-        justify-content: center !important;
-    }
-    [data-testid="stSidebarCollapseButton"] button::after {
-        content: "Tutup"; font-size: .68rem; font-weight: 750;
-    }
-    [data-testid="stSidebarCollapsedControl"] button::after {
-        content: "Buka"; font-size: .68rem; font-weight: 750;
-    }
-    [data-testid="stSidebarCollapseButton"] button svg,
-    [data-testid="stSidebarCollapsedControl"] button svg {
-        width: 13px !important; height: 13px !important;
-    }
-    .sidebar-toggle-brand { }
-    [data-testid="stSidebarCollapseButton"] button,
-    [data-testid="stSidebarCollapsedControl"] button {
         width: 2.15rem !important; min-width: 2.15rem !important;
         height: 2.15rem !important; min-height: 2.15rem !important;
-        padding: 0 !important; border: 1px solid var(--brand) !important;
+        padding: 0 !important; gap: .3rem !important;
+        justify-content: center !important;
+        border: 1px solid var(--brand) !important;
         border-radius: 8px !important; background: var(--brand) !important;
         color: #FFF !important; box-shadow: 0 5px 13px rgba(78, 154, 211, .24) !important;
+        transition: none !important; animation: none !important;
+        transform: none !important;
+    }
+    [data-testid="stSidebarCollapseButton"] button:hover,
+    [data-testid="stSidebarCollapsedControl"] button:hover {
+        border-color: var(--brand-hover) !important; background: var(--brand-hover) !important;
+        color: #FFF !important;
     }
     [data-testid="stSidebarCollapseButton"] button::after,
     [data-testid="stSidebarCollapsedControl"] button::after {
@@ -314,22 +295,7 @@ st.markdown(
         width: 15px !important; height: 15px !important;
         color: #FFF !important; stroke: #FFF !important;
     }
-    [data-testid="stSidebarCollapseButton"] button:hover,
-    [data-testid="stSidebarCollapsedControl"] button:hover {
-        border-color: var(--brand-hover) !important; background: var(--brand-hover) !important;
-        color: #FFF !important;
-    }    .sidebar-collapse-visibility-fix { }
-    [data-testid="stSidebarCollapseButton"] {
-        display: none !important;
-    }
-    [data-testid="stSidebar"] [data-testid="stSidebarCollapseButton"] {
-        display: flex !important;
-    }
-    [data-testid="stSidebarCollapseButton"] button,
-    [data-testid="stSidebarCollapsedControl"] button {
-        transition: none !important; animation: none !important;
-        transform: none !important;
-    }    @media (max-width: 1100px) {
+    @media (max-width: 1100px) {
         [data-testid="stSidebar"] { width: 240px !important; min-width: 240px !important; }
         .app-header { left: calc(240px + 1rem); right: 1rem; }
         [data-testid="stAppViewContainer"] > .main .block-container {
@@ -649,7 +615,7 @@ if role == "Pegawai":
         upload_panel.markdown(
             f"""
             <div class="uploaded-file-card">
-                <b>{uploaded_file["name"]}</b><br>
+                <b>{html.escape(uploaded_file["name"])}</b><br>
                 <small>{file_size_mb:.2f} MB</small>
             </div>
             """,
@@ -681,12 +647,36 @@ if role == "Pegawai":
         use_container_width=True
     )
 
+    pesan_sukses = st.session_state.pop(
+        "pesan_sukses",
+        None
+    )
+
+    if pesan_sukses:
+
+        st.success(pesan_sukses)
+
+    input_errors = (
+        validate_detail_input(kategori, detail)
+        if submit_clicked
+        else []
+    )
+
     if submit_clicked:
 
         if st.session_state.uploaded_pdf is None:
 
             st.error(
                 "Silakan upload dokumen PDF terlebih dahulu."
+            )
+
+        elif input_errors:
+
+            st.error(
+                "Lengkapi detail dokumen terlebih dahulu:\n\n"
+                + "\n".join(
+                    f"- {pesan}" for pesan in input_errors
+                )
             )
 
         else:
@@ -732,17 +722,6 @@ if role == "Pegawai":
             )
 
             # =================================================
-            # TEMP FILE
-            # =================================================
-
-            temp_filename = (
-                f"temp_{uuid.uuid4().hex}.pdf"
-            )
-
-            temp_path = temp_filename
-
-
-            # =================================================
             # PROGRESS UI
             # =================================================
 
@@ -758,7 +737,7 @@ if role == "Pegawai":
             try:
 
                 # =============================================
-                # STEP 1 - SIMPAN FILE
+                # STEP 1 - CEK PDF
                 # =============================================
 
                 progress_bar.progress(
@@ -770,13 +749,35 @@ if role == "Pegawai":
                 )
 
 
-                with open(
-                    temp_path,
-                    "wb"
-                ) as file:
+                try:
 
-                    file.write(
+                    jumlah_halaman = count_pdf_pages(
                         uploaded_file["bytes"]
+                    )
+
+                except Exception as e:
+
+                    raise DokumenTidakValid(
+                        "File PDF tidak dapat dibuka. "
+                        "Pastikan file tidak rusak atau "
+                        "terkunci password."
+                    ) from e
+
+
+                if jumlah_halaman == 0:
+
+                    raise DokumenTidakValid(
+                        "File PDF tidak memiliki halaman."
+                    )
+
+
+                if jumlah_halaman > MAX_PDF_PAGES:
+
+                    raise DokumenTidakValid(
+                        f"Dokumen terdiri dari "
+                        f"{jumlah_halaman} halaman. "
+                        f"Maksimal {MAX_PDF_PAGES} halaman "
+                        f"per pengajuan."
                     )
 
 
@@ -803,8 +804,23 @@ if role == "Pegawai":
                     "Sedang membaca dokumen..."
                 ):
 
-                    ocr_text = extract_text_from_pdf(
-                        temp_path
+                    try:
+
+                        ocr_text = extract_text_from_pdf(
+                            uploaded_file["bytes"]
+                        )
+
+                    except TeksTidakTerbaca:
+
+                        ocr_text = ""
+
+
+                if not str(ocr_text or "").strip():
+
+                    raise DokumenTidakValid(
+                        "Tidak ada teks yang terbaca dari "
+                        "dokumen. Pastikan hasil scan jelas, "
+                        "tidak buram, dan tidak terbalik."
                     )
 
 
@@ -864,17 +880,16 @@ if role == "Pegawai":
                     "success"
                 ):
 
-                    st.error(
-                        "Terjadi kesalahan saat "
-                        "memproses dokumen."
+                    logger.error(
+                        "Pipeline gagal (tahap %s): %s",
+                        result.get("stage", "-"),
+                        result.get("reason")
                     )
 
-                    st.write(
-                        "**Keterangan:**",
-                        result.get(
-                            "reason",
-                            "Terjadi kesalahan."
-                        )
+                    st.error(
+                        "Terjadi kesalahan saat memproses "
+                        "dokumen. Silakan coba lagi. Jika "
+                        "masalah berlanjut, hubungi admin."
                     )
 
 
@@ -992,11 +1007,19 @@ if role == "Pegawai":
 
                     if valid:
 
-                        st.success(
-                            "Dokumen Anda telah diajukan "
-                            "kepada admin untuk ditinjau "
-                            "lebih lanjut."
+                        # Kosongkan form supaya pengajuan yang
+                        # sama tidak terkirim dua kali. Pesan
+                        # sukses ditampilkan setelah halaman
+                        # dimuat ulang.
+                        st.session_state.uploaded_pdf = None
+                        st.session_state.uploader_version += 1
+                        st.session_state.pesan_sukses = (
+                            f"Dokumen "
+                            f"\"{uploaded_file['name']}\" "
+                            f"telah diajukan kepada admin "
+                            f"untuk ditinjau lebih lanjut."
                         )
+                        st.rerun()
 
 
                     else:
@@ -1012,7 +1035,25 @@ if role == "Pegawai":
                         )
 
 
-            except Exception as e:
+            except DokumenTidakValid as e:
+
+                progress_text.write(
+                    "Proses dihentikan."
+                )
+
+                status_box.empty()
+
+                st.error(
+                    str(e)
+                )
+
+
+            except Exception:
+
+                logger.exception(
+                    "Gagal memproses dokumen %s",
+                    uploaded_file["name"]
+                )
 
                 progress_text.write(
                     "Proses gagal."
@@ -1021,21 +1062,15 @@ if role == "Pegawai":
                 status_box.empty()
 
                 st.error(
-                    f"Terjadi kesalahan: {e}"
+                    "Terjadi kesalahan saat memproses "
+                    "dokumen. Silakan coba lagi. Jika "
+                    "masalah berlanjut, hubungi admin."
                 )
 
 
             finally:
 
                 ui_lock.empty()
-
-                if os.path.exists(
-                    temp_path
-                ):
-
-                    os.remove(
-                        temp_path
-                    )
 
 
 # ============================================================

@@ -16,30 +16,55 @@ os.environ["PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK"] = "True"
 
 import io
 import re
+import threading
 from collections import Counter
 
 import pymupdf
 import numpy as np
 
 from PIL import Image
-from paddleocr import PaddleOCR
 
 
 # ============================================================
 # INISIALISASI PADDLEOCR
 # ============================================================
+#
+# PaddleOCR baru dimuat saat pertama kali dibutuhkan, supaya
+# aplikasi cepat terbuka dan PDF ber-text layer tidak perlu
+# menunggu model OCR. Satu instance dipakai bersama oleh semua
+# pengguna, jadi pemanggilan predict dijaga dengan lock.
 
-print("Menyiapkan PaddleOCR...")
+_ocr = None
+_ocr_lock = threading.Lock()
 
-ocr = PaddleOCR(
-    lang="en",
-    enable_mkldnn=False,
-    use_doc_orientation_classify=False,
-    use_doc_unwarping=False,
-    use_textline_orientation=False
-)
 
-print("PaddleOCR siap.")
+class TeksTidakTerbaca(RuntimeError):
+    """PDF berhasil dibuka, tetapi tidak ada teks yang terbaca."""
+
+
+def get_ocr():
+
+    global _ocr
+
+    with _ocr_lock:
+
+        if _ocr is None:
+
+            from paddleocr import PaddleOCR
+
+            print("Menyiapkan PaddleOCR...")
+
+            _ocr = PaddleOCR(
+                lang="en",
+                enable_mkldnn=False,
+                use_doc_orientation_classify=False,
+                use_doc_unwarping=False,
+                use_textline_orientation=False
+            )
+
+            print("PaddleOCR siap.")
+
+    return _ocr
 
 
 # ============================================================
@@ -565,9 +590,13 @@ def ocr_page(
         image_np.shape
     )
 
-    result = ocr.predict(
-        image_np
-    )
+    engine = get_ocr()
+
+    with _ocr_lock:
+
+        result = engine.predict(
+            image_np
+        )
 
     texts = get_rec_texts(
         result
@@ -594,18 +623,40 @@ def ocr_page(
 # FUNCTION UTAMA
 # ============================================================
 
+def count_pdf_pages(pdf_bytes):
+    """
+    Menghitung jumlah halaman PDF dari bytes.
+    Melempar exception jika PDF rusak atau tidak bisa dibuka.
+    """
+
+    with pymupdf.open(
+        stream=pdf_bytes,
+        filetype="pdf"
+    ) as doc:
+
+        return len(doc)
+
+
 def extract_text_from_pdf(
-    pdf_path,
+    pdf_source,
     min_text_length=100,
     dpi=200
 ):
+    """
+    pdf_source bisa berupa path file PDF atau isi PDF (bytes).
+    """
 
-    if not os.path.exists(
-        pdf_path
+    is_bytes = isinstance(
+        pdf_source,
+        (bytes, bytearray)
+    )
+
+    if not is_bytes and not os.path.exists(
+        pdf_source
     ):
 
         raise FileNotFoundError(
-            f"File '{pdf_path}' tidak ditemukan."
+            f"File '{pdf_source}' tidak ditemukan."
         )
 
 
@@ -616,9 +667,18 @@ def extract_text_from_pdf(
 
     try:
 
-        doc = pymupdf.open(
-            pdf_path
-        )
+        if is_bytes:
+
+            doc = pymupdf.open(
+                stream=pdf_source,
+                filetype="pdf"
+            )
+
+        else:
+
+            doc = pymupdf.open(
+                pdf_source
+            )
 
     except Exception as e:
 
@@ -831,7 +891,7 @@ def extract_text_from_pdf(
 
     if not raw_text.strip():
 
-        raise RuntimeError(
+        raise TeksTidakTerbaca(
             "Tidak ada teks yang berhasil dibaca."
         )
 
@@ -852,7 +912,7 @@ def extract_text_from_pdf(
 
     if not final_text.strip():
 
-        raise RuntimeError(
+        raise TeksTidakTerbaca(
             "Tidak ada teks yang tersisa "
             "setelah proses cleaning."
         )

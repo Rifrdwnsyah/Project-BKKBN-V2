@@ -27,6 +27,11 @@ Saat pertama kali dijalankan, PaddleOCR mengunduh modelnya, jadi butuh koneksi i
 
 Jika `pip` gagal memasang `paddlepaddle`, ikuti petunjuk instalasi resmi PaddlePaddle untuk sistem operasi Anda, lalu jalankan `pip install -r requirements.txt` lagi.
 
+## Batas dokumen
+
+- Ukuran file maksimal 10 MB (`server.maxUploadSize` di `.streamlit/config.toml`).
+- Maksimal 20 halaman per PDF (`MAX_PDF_PAGES` di `app.py`).
+
 ## Keterbatasan
 
 - Data pengajuan hanya tersimpan di sesi browser (`st.session_state`). Data hilang saat halaman di-refresh, dan Admin hanya melihat pengajuan dari sesi yang sama.

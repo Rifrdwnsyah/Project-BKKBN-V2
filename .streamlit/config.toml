@@ -5,3 +5,7 @@ backgroundColor = "#F5F8FB"
 secondaryBackgroundColor = "#FFFFFF"
 textColor = "#17324D"
 font = "sans serif"
+
+[server]
+# Ukuran maksimal file upload (MB)
+maxUploadSize = 10
