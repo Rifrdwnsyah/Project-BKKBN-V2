@@ -83,6 +83,112 @@ def validate_detail_input(kategori, detail):
 
 
 # ============================================================
+# BADGE STATUS
+# ============================================================
+
+STATUS_BADGE = {
+    "MENUNGGU VERIFIKASI ADMIN": ":orange-badge[Menunggu verifikasi]",
+    "DITERIMA ADMIN": ":green-badge[Diterima admin]",
+    "DITOLAK SISTEM": ":red-badge[Ditolak sistem]",
+    "DITOLAK ADMIN": ":red-badge[Ditolak admin]",
+}
+
+
+def status_badge(status):
+    return STATUS_BADGE.get(
+        status,
+        f":gray-badge[{status}]"
+    )
+
+
+def _isi(value):
+    if value is None:
+        return "-"
+    if isinstance(value, (list, tuple, set)):
+        value = ", ".join(str(v) for v in value if str(v).strip())
+    value = str(value).strip()
+    return value or "-"
+
+
+def _kemiripan(similarity, key):
+    hasil = (similarity or {}).get(key) or {}
+    persen = hasil.get("percentage")
+    return f" (kemiripan {persen}%)" if persen is not None else ""
+
+
+def comparison_rows(item):
+    """
+    Baris tabel untuk Admin: isian pegawai berdampingan dengan data
+    yang ditemukan sistem di dokumen. Keputusan cocok/tidak tetap
+    dari rules.py (ditampilkan sebagai alasan sistem).
+    """
+
+    kategori = item["kategori"]
+    detail = item.get("detail") or {}
+    extracted = item.get("extracted") or {}
+    similarity = item.get("similarity") or {}
+
+    def baris(data, isian, dokumen):
+        return {
+            "Data": data,
+            "Isian Pegawai": _isi(isian),
+            "Ditemukan di Dokumen": _isi(dokumen),
+        }
+
+    if kategori == "Kursus":
+        mulai = _isi(detail.get("tanggal_kursus"))
+        selesai = _isi(detail.get("tanggal_selesai_kursus"))
+        return [
+            baris("Tanggal kursus (mulai – selesai)",
+                  f"{mulai} – {selesai}", extracted.get("dates")),
+        ]
+
+    if kategori == "Diklat":
+        return [
+            baris("Tanggal diklat", detail.get("tanggal"),
+                  extracted.get("years")),
+        ]
+
+    if kategori == "Jabatan":
+        jabatan_dokumen = _isi(extracted.get("jabatan"))
+        if jabatan_dokumen != "-":
+            jabatan_dokumen += _kemiripan(similarity, "jabatan")
+        return [
+            baris("Jabatan", detail.get("jabatan_fungsional_umum"),
+                  jabatan_dokumen),
+            baris("Nomor SK", detail.get("nomor_sk"),
+                  extracted.get("nomor_sk")),
+        ]
+
+    if kategori == "Golongan":
+        return [
+            baris("Golongan", detail.get("golongan"),
+                  extracted.get("golongan_baru")),
+        ]
+
+    if kategori in ("PNS", "CPNS"):
+        key = kategori.lower()
+        konteks = extracted.get(f"{key}_context") or {}
+        ditemukan = (
+            "Ditemukan" + _kemiripan(similarity, key)
+            if konteks.get("found")
+            else "Tidak ditemukan"
+        )
+        return [
+            baris(f"Keterangan pengangkatan {kategori}", None, ditemukan),
+        ]
+
+    return []
+
+
+def escape_markdown(text):
+    """Supaya nama file tidak dibaca sebagai format Markdown."""
+    for char in "\\`*_[]<>#|~:":
+        text = text.replace(char, "\\" + char)
+    return text
+
+
+# ============================================================
 # PAGE CONFIG
 # ============================================================
 
@@ -109,9 +215,12 @@ st.markdown(
     html, body, [class*="css"] { font-family: Inter, "Segoe UI", Arial, sans-serif; }
     .stApp { background: var(--canvas); color: var(--text); }
     [data-testid="stHeader"] { background: transparent; }
-    [data-testid="stAppViewContainer"] > .main .block-container {
+    [data-testid="stMainBlockContainer"] {
         max-width: 1480px; padding: 1.5rem 2.25rem 3rem;
     }
+    /* Indikator "Running/Stop" bawaan Streamlit menumpuk di atas header;
+       progres sudah ditampilkan oleh aplikasi sendiri. */
+    [data-testid="stStatusWidget"] { display: none !important; }
     [data-testid="stSidebar"] {
         width: 270px !important; min-width: 270px !important;
         background: var(--surface); border-right: 1px solid var(--border);
@@ -147,7 +256,7 @@ st.markdown(
         to { opacity: 1; transform: translateX(0) scale(1); }
     }
     [data-testid="stSidebar"] [data-testid="stRadio"] input { accent-color: var(--brand); }
-    .app-header-spacer { height: 5.25rem; margin-bottom: 1.65rem; }
+    .app-header-spacer { height: 5.25rem; }
     .app-header {
         position: fixed !important; top: .75rem; left: calc(270px + 1.25rem); right: 1.25rem; z-index: 100;
         min-height: 64px; margin-bottom: 1.65rem; padding: 0 1.5rem;
@@ -184,6 +293,10 @@ st.markdown(
     .section-heading { margin-bottom: .2rem; color: var(--text); font-size: 1.05rem; font-weight: 800; }
     .section-copy { margin-bottom: .85rem; color: var(--muted); font-size: .82rem; line-height: 1.55; }
     h1, h2, h3 { color: var(--text); letter-spacing: -.02em; }
+    /* Subjudul di dalam panel tidak boleh lebih besar dari judul halaman. */
+    [data-testid="stHeadingWithActionElements"] h3 {
+        font-size: 1.05rem; font-weight: 800; padding: .6rem 0 .2rem;
+    }
     [data-testid="stVerticalBlockBorderWrapper"] {
         border-color: var(--border) !important; border-radius: 14px !important;
         background: var(--surface); box-shadow: var(--shadow);
@@ -298,8 +411,38 @@ st.markdown(
     @media (max-width: 1100px) {
         [data-testid="stSidebar"] { width: 240px !important; min-width: 240px !important; }
         .app-header { left: calc(240px + 1rem); right: 1rem; }
-        [data-testid="stAppViewContainer"] > .main .block-container {
+        [data-testid="stMainBlockContainer"] {
             padding-left: 1.35rem; padding-right: 1.35rem;
+        }
+    }
+    /* Tombol buka sidebar (Streamlit 1.4x+): kotak biru di kiri header. */
+    [data-testid="stExpandSidebarButton"] {
+        position: fixed !important; top: 1.65rem; left: .9rem; z-index: 101;
+        width: 2.15rem !important; height: 2.15rem !important;
+        border: 1px solid var(--brand) !important; border-radius: 8px !important;
+        background: var(--brand) !important; color: #FFF !important;
+        box-shadow: 0 5px 13px rgba(78, 154, 211, .24) !important;
+    }
+    [data-testid="stExpandSidebarButton"]:hover {
+        border-color: var(--brand-hover) !important;
+        background: var(--brand-hover) !important;
+    }
+    [data-testid="stExpandSidebarButton"],
+    [data-testid="stExpandSidebarButton"] * { color: #FFF !important; }
+    /* Sidebar ditutup: header memakai lebar penuh, menyisakan tombol buka. */
+    .stApp:has([data-testid="stSidebar"][data-collapsed="true"]) .app-header {
+        left: 4rem;
+    }
+    /* Layar HP: sidebar menumpang di atas konten, jadi header tidak digeser. */
+    @media (max-width: 767.98px) {
+        .app-header, .stApp:has([data-testid="stSidebar"][data-collapsed="true"]) .app-header {
+            left: 4rem; right: .75rem; min-height: 52px; padding: 0 1rem;
+        }
+        .app-header span { display: none; }
+        [data-testid="stExpandSidebarButton"] { top: 1.3rem; }
+        .app-header-spacer { height: 4.25rem; }
+        [data-testid="stMainBlockContainer"] {
+            padding-left: 1rem; padding-right: 1rem;
         }
     }
     </style>
@@ -1283,36 +1426,13 @@ elif role == "Admin":
 
 
             # =================================================
-            # STATUS ICON
+            # JUDUL DENGAN BADGE STATUS
             # =================================================
 
-            if (
-                item["status"]
-                ==
-                "MENUNGGU VERIFIKASI ADMIN"
-            ):
-
-                status_icon = "Menunggu"
-
-
-            elif (
-                item["status"]
-                ==
-                "DITERIMA ADMIN"
-            ):
-
-                status_icon = "Diterima"
-
-
-            else:
-
-                status_icon = "Ditolak"
-
-
             title = (
-                f"{item['nama_file']}  |  "
-                f"{item['kategori']}  |  "
-                f"{status_icon}"
+                f"{status_badge(item['status'])}  "
+                f"**{escape_markdown(item['nama_file'])}**  ·  "
+                f"{item['kategori']}"
             )
 
 
@@ -1354,9 +1474,9 @@ elif role == "Admin":
 
                 with info_col2:
 
-                    st.write(
-                        "**Status:**",
-                        item["status"]
+                    st.markdown(
+                        f"**Status:** "
+                        f"{status_badge(item['status'])}"
                     )
 
 
@@ -1364,34 +1484,13 @@ elif role == "Admin":
 
 
                 # =============================================
-                # DETAIL PEGAWAI
+                # HASIL PEMERIKSAAN SISTEM
                 # =============================================
 
-                st.subheader(
-                    "Detail yang Diajukan Pegawai"
-                )
-
-
-                if item["detail"]:
-
-                    st.json(
-                        item["detail"]
-                    )
-
-                else:
-
-                    st.write(
-                        "Tidak ada detail tambahan "
-                        "untuk kategori ini."
-                    )
-
-
-                # =============================================
-                # HASIL SISTEM
-                # =============================================
-
-                st.subheader(
-                    "Hasil Pemeriksaan Sistem"
+                st.markdown(
+                    '<div class="section-heading">'
+                    'Hasil Pemeriksaan Sistem</div>',
+                    unsafe_allow_html=True
                 )
 
 
@@ -1413,6 +1512,17 @@ elif role == "Admin":
                 st.write(
                     "**Alasan Sistem:**",
                     item["reason_system"]
+                )
+
+
+                # =============================================
+                # PERBANDINGAN ISIAN VS DOKUMEN
+                # =============================================
+
+                st.dataframe(
+                    comparison_rows(item),
+                    hide_index=True,
+                    use_container_width=True
                 )
 
 

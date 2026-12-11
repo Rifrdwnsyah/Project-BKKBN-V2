@@ -6,6 +6,10 @@ secondaryBackgroundColor = "#FFFFFF"
 textColor = "#17324D"
 font = "sans serif"
 
+[client]
+# Sembunyikan tombol Deploy dan menu pengembang di toolbar
+toolbarMode = "minimal"
+
 [server]
 # Ukuran maksimal file upload (MB)
 maxUploadSize = 10
