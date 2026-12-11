@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environment
+.venv/
+venv/
+
+# File sementara dari upload
+temp_*.pdf
+
+# Rahasia Streamlit
+.streamlit/secrets.toml
